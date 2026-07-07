@@ -5,6 +5,7 @@ import org.jwcarman.netwerx.tensor.Tensor;
 
 import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleUnaryOperator;
+import java.util.function.ToDoubleFunction;
 
 /**
  * The dependency-free reference {@link Tensor} backend: a row-major {@code double[]} flat buffer
@@ -200,7 +201,136 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
         return new NdArrayTensor(resultShape, result);
     }
 
+// ------------------------- Axis reductions --------------------------
+
+    @Override
+    public NdArrayTensor sum(int axis, boolean keepDims) {
+        return reduce(axis, keepDims, NdArrayTensor::sumOf);
+    }
+
+    @Override
+    public NdArrayTensor mean(int axis, boolean keepDims) {
+        return reduce(axis, keepDims, slice -> sumOf(slice) / slice.length);
+    }
+
+    @Override
+    public NdArrayTensor max(int axis, boolean keepDims) {
+        return reduce(axis, keepDims, NdArrayTensor::maxOf);
+    }
+
+    @Override
+    public NdArrayTensor argMax(int axis, boolean keepDims) {
+        return reduce(axis, keepDims, NdArrayTensor::argMaxOf);
+    }
+
+    @Override
+    public NdArrayTensor variance(int axis, boolean keepDims) {
+        return reduce(axis, keepDims, NdArrayTensor::varianceOf);
+    }
+
+    private static double sumOf(double[] slice) {
+        double total = 0.0;
+        for (double value : slice) {
+            total += value;
+        }
+        return total;
+    }
+
+    private static double maxOf(double[] slice) {
+        // Fold with Math.max so NaN propagates regardless of position (consistent with the
+        // elementwise maximum op) and +0.0 is preferred over -0.0.
+        double best = slice[0];
+        for (int i = 1; i < slice.length; i++) {
+            best = Math.max(best, slice[i]);
+        }
+        return best;
+    }
+
+    private static double argMaxOf(double[] slice) {
+        int bestIndex = 0;
+        double best = slice[0];
+        for (int i = 1; i < slice.length; i++) {
+            if (slice[i] > best) {
+                best = slice[i];
+                bestIndex = i;
+            }
+        }
+        return bestIndex;
+    }
+
+    private static double varianceOf(double[] slice) {
+        double mean = sumOf(slice) / slice.length;
+        double sumSquares = 0.0;
+        for (double value : slice) {
+            double delta = value - mean;
+            sumSquares += delta * delta;
+        }
+        return sumSquares / slice.length;
+    }
+
 // ----------------------------- HELPERS ------------------------------
+
+    private NdArrayTensor reduce(int axis, boolean keepDims, ToDoubleFunction<double[]> reducer) {
+        int[] dims = shape.dimensions();
+        if (axis < 0 || axis >= dims.length) {
+            throw new IllegalArgumentException(
+                    "Axis " + axis + " is out of range for shape " + shape + " of rank " + dims.length);
+        }
+        int axisLength = dims[axis];
+        Shape resultShape = reducedShape(dims, axis, keepDims);
+        int[] resultDims = resultShape.dimensions();
+        int resultSize = Math.toIntExact(resultShape.size());
+
+        double[] result = new double[resultSize];
+        int[] outCoords = new int[resultShape.rank()];
+        int[] fullCoords = new int[dims.length];
+        // Reused per output cell; reducers must read it, not retain it.
+        double[] slice = new double[axisLength];
+        for (int flat = 0; flat < resultSize; flat++) {
+            unravel(flat, resultDims, outCoords);
+            spreadToFullCoords(outCoords, fullCoords, axis, keepDims);
+            for (int i = 0; i < axisLength; i++) {
+                fullCoords[axis] = i;
+                slice[i] = data[shape.flatIndex(fullCoords)];
+            }
+            result[flat] = reducer.applyAsDouble(slice);
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    private static Shape reducedShape(int[] dims, int axis, boolean keepDims) {
+        if (keepDims) {
+            int[] kept = dims.clone();
+            kept[axis] = 1;
+            return Shape.of(kept);
+        }
+        if (dims.length == 1) {
+            // Reducing the only axis yields a scalar; Shape requires rank >= 1, so use (1).
+            return Shape.of(1);
+        }
+        int[] dropped = new int[dims.length - 1];
+        int di = 0;
+        for (int i = 0; i < dims.length; i++) {
+            if (i != axis) {
+                dropped[di++] = dims[i];
+            }
+        }
+        return Shape.of(dropped);
+    }
+
+    private static void spreadToFullCoords(int[] outCoords, int[] fullCoords, int axis, boolean keepDims) {
+        if (keepDims) {
+            // outCoords has the same rank as fullCoords; its axis slot is 0 and is overwritten below.
+            System.arraycopy(outCoords, 0, fullCoords, 0, fullCoords.length);
+            return;
+        }
+        int oi = 0;
+        for (int fi = 0; fi < fullCoords.length; fi++) {
+            if (fi != axis) {
+                fullCoords[fi] = outCoords[oi++];
+            }
+        }
+    }
 
     private NdArrayTensor map(DoubleUnaryOperator op) {
         double[] result = new double[data.length];

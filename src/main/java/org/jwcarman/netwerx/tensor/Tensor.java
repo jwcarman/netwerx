@@ -201,4 +201,53 @@ public interface Tensor<T extends Tensor<T>> {
      */
     T where(T ifTrue, T ifFalse);
 
+    // -------------------------------------------------------------------------
+    // Axis reductions — reduce one axis. keepDims=true retains that axis with
+    // extent 1 (handy for broadcasting the result back); keepDims=false drops
+    // it. Reducing the only axis of a 1-D tensor yields a size-1 tensor.
+    // Negative axes are NOT supported (no last-axis shorthand) and throw.
+    // (min is intentionally absent: compose as negate().max(axis).negate().)
+    // -------------------------------------------------------------------------
+
+    /**
+     * @param axis     the axis to reduce
+     * @param keepDims whether to retain the reduced axis with extent 1
+     * @return the sum along the axis
+     * @throws IllegalArgumentException if the axis is out of range
+     */
+    T sum(int axis, boolean keepDims);
+
+    /**
+     * @param axis     the axis to reduce
+     * @param keepDims whether to retain the reduced axis with extent 1
+     * @return the arithmetic mean along the axis
+     * @throws IllegalArgumentException if the axis is out of range
+     */
+    T mean(int axis, boolean keepDims);
+
+    /**
+     * @param axis     the axis to reduce
+     * @param keepDims whether to retain the reduced axis with extent 1
+     * @return the maximum along the axis; {@code NaN} propagates (any {@code NaN} in the axis yields
+     *         {@code NaN}), consistent with the elementwise {@code maximum} op
+     * @throws IllegalArgumentException if the axis is out of range
+     */
+    T max(int axis, boolean keepDims);
+
+    /**
+     * @param axis     the axis to reduce
+     * @param keepDims whether to retain the reduced axis with extent 1
+     * @return the index of the maximum along the axis (as a {@code double}); the first index wins ties
+     * @throws IllegalArgumentException if the axis is out of range
+     */
+    T argMax(int axis, boolean keepDims);
+
+    /**
+     * @param axis     the axis to reduce
+     * @param keepDims whether to retain the reduced axis with extent 1
+     * @return the population variance along the axis ({@code mean((x - mean)^2)})
+     * @throws IllegalArgumentException if the axis is out of range
+     */
+    T variance(int axis, boolean keepDims);
+
 }
