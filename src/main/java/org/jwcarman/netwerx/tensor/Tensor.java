@@ -250,4 +250,21 @@ public interface Tensor<T extends Tensor<T>> {
      */
     T variance(int axis, boolean keepDims);
 
+    // -------------------------------------------------------------------------
+    // Matrix multiplication — the last two axes form the matrix; any leading
+    // axes are batch axes that broadcast (NumPy rule). Both operands must be
+    // rank >= 2 (no rank-1 auto-promotion); reshape a vector first.
+    // -------------------------------------------------------------------------
+
+    /**
+     * Batched matrix multiply. The last two axes of each operand are the matrix ({@code (m, k)} and
+     * {@code (k, n)} → {@code (m, n)}); leading axes are batch axes broadcast against each other.
+     *
+     * @param other the right-hand operand, rank >= 2
+     * @return the product, of shape {@code (batch..., m, n)}
+     * @throws IllegalArgumentException if either operand is rank &lt; 2, the inner dimensions do not
+     *                                  match, or the batch axes are not broadcast-compatible
+     */
+    T matmul(T other);
+
 }

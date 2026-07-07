@@ -3,6 +3,7 @@ package org.jwcarman.netwerx.tensor.nd;
 import org.jwcarman.netwerx.tensor.Shape;
 import org.jwcarman.netwerx.tensor.Tensor;
 
+import java.util.Arrays;
 import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.ToDoubleFunction;
@@ -266,6 +267,97 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
             sumSquares += delta * delta;
         }
         return sumSquares / slice.length;
+    }
+
+// ----------------------- Matrix multiplication ----------------------
+
+    @Override
+    public NdArrayTensor matmul(NdArrayTensor other) {
+        // Assumes both operands are contiguous row-major (the within-matrix addressing below uses
+        // trailing strides (k, 1) / (n, 1) implicitly). Every NdArrayTensor produced so far is
+        // contiguous; when view-producing ops (permute/slice) are added, matmul must either
+        // materialize a contiguous copy first or be extended to honor full strides.
+        int[] aDims = shape.dimensions();
+        int[] bDims = other.shape.dimensions();
+        if (aDims.length < 2 || bDims.length < 2) {
+            throw new IllegalArgumentException(
+                    "matmul requires rank >= 2 operands (reshape to rank >= 2); got "
+                            + shape + " and " + other.shape);
+        }
+        int m = aDims[aDims.length - 2];
+        int k = aDims[aDims.length - 1];
+        int n = bDims[bDims.length - 1];
+        if (k != bDims[bDims.length - 2]) {
+            throw new IllegalArgumentException(
+                    "matmul inner dimensions do not match: " + shape + " and " + other.shape);
+        }
+
+        int[] aBatchDims = Arrays.copyOf(aDims, aDims.length - 2);
+        int[] bBatchDims = Arrays.copyOf(bDims, bDims.length - 2);
+        int[] batchDims = broadcastBatchDims(aBatchDims, bBatchDims, shape, other.shape);
+        int batchRank = batchDims.length;
+
+        int[] aStrides = shape.strides();
+        int[] bStrides = other.shape.strides();
+        var aBatch = new BroadcastAxes(
+                aBatchDims, Arrays.copyOf(aStrides, aStrides.length - 2), batchRank - aBatchDims.length);
+        var bBatch = new BroadcastAxes(
+                bBatchDims, Arrays.copyOf(bStrides, bStrides.length - 2), batchRank - bBatchDims.length);
+
+        int[] resultDims = Arrays.copyOf(batchDims, batchRank + 2);
+        resultDims[batchRank] = m;
+        resultDims[batchRank + 1] = n;
+        Shape resultShape = Shape.of(resultDims);
+        double[] result = new double[Math.toIntExact(resultShape.size())];
+        // Computed after the Shape guard: resultShape.size() (a long, capped at Int.MAX) already
+        // rejected any oversize product, so this int batch count cannot have overflowed.
+        int batchCount = productOf(batchDims);
+
+        int[] batchCoords = new int[batchRank];
+        int resultMatrix = m * n;
+        for (int batch = 0; batch < batchCount; batch++) {
+            unravel(batch, batchDims, batchCoords);
+            int aBase = aBatch.offset(batchCoords);
+            int bBase = bBatch.offset(batchCoords);
+            int resultBase = batch * resultMatrix;
+            for (int i = 0; i < m; i++) {
+                for (int j = 0; j < n; j++) {
+                    double sum = 0.0;
+                    for (int p = 0; p < k; p++) {
+                        sum += data[aBase + i * k + p] * other.data[bBase + p * n + j];
+                    }
+                    result[resultBase + i * n + j] = sum;
+                }
+            }
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    // Deliberately re-implements Shape.broadcast on raw dims rather than delegating: batch rank can
+    // be 0 (rank-2 operands) and Shape.of rejects empty dims, so this path must not build a Shape.
+    private static int[] broadcastBatchDims(int[] left, int[] right, Shape leftShape, Shape rightShape) {
+        int rank = Math.max(left.length, right.length);
+        int[] result = new int[rank];
+        for (int i = 0; i < rank; i++) {
+            int leftDim = i < left.length ? left[left.length - 1 - i] : 1;
+            int rightDim = i < right.length ? right[right.length - 1 - i] : 1;
+            if (leftDim == rightDim || leftDim == 1 || rightDim == 1) {
+                result[rank - 1 - i] = Math.max(leftDim, rightDim);
+            } else {
+                throw new IllegalArgumentException(
+                        "matmul batch dimensions are not broadcast-compatible: "
+                                + leftShape + " and " + rightShape);
+            }
+        }
+        return result;
+    }
+
+    private static int productOf(int[] dims) {
+        int product = 1;
+        for (int dim : dims) {
+            product *= dim;
+        }
+        return product;
     }
 
 // ----------------------------- HELPERS ------------------------------
