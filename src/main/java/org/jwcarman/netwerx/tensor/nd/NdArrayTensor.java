@@ -160,6 +160,46 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
         return broadcastCombine(other, Math::min);
     }
 
+// ------------------------- Comparison + select ----------------------
+
+    @Override
+    public NdArrayTensor greater(NdArrayTensor other) {
+        return broadcastCombine(other, (x, y) -> x > y ? 1.0 : 0.0);
+    }
+
+    @Override
+    public NdArrayTensor greaterEqual(NdArrayTensor other) {
+        return broadcastCombine(other, (x, y) -> x >= y ? 1.0 : 0.0);
+    }
+
+    @Override
+    public NdArrayTensor equal(NdArrayTensor other) {
+        return broadcastCombine(other, (x, y) -> x == y ? 1.0 : 0.0);
+    }
+
+    @Override
+    public NdArrayTensor where(NdArrayTensor ifTrue, NdArrayTensor ifFalse) {
+        Shape resultShape = Shape.broadcast(Shape.broadcast(shape, ifTrue.shape), ifFalse.shape);
+        int rank = resultShape.rank();
+        int[] resultDims = resultShape.dimensions();
+        int size = Math.toIntExact(resultShape.size());
+
+        var mask = BroadcastAxes.of(shape, rank);
+        var whenTrue = BroadcastAxes.of(ifTrue.shape, rank);
+        var whenFalse = BroadcastAxes.of(ifFalse.shape, rank);
+
+        double[] result = new double[size];
+        int[] coords = new int[rank];
+        for (int flat = 0; flat < size; flat++) {
+            unravel(flat, resultDims, coords);
+            boolean condition = data[mask.offset(coords)] != 0.0;
+            result[flat] = condition
+                    ? ifTrue.data[whenTrue.offset(coords)]
+                    : ifFalse.data[whenFalse.offset(coords)];
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
 // ----------------------------- HELPERS ------------------------------
 
     private NdArrayTensor map(DoubleUnaryOperator op) {
@@ -176,21 +216,14 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
         int[] resultDims = resultShape.dimensions();
         int size = Math.toIntExact(resultShape.size());
 
-        int[] leftDims = shape.dimensions();
-        int[] leftStrides = shape.strides();
-        int leftRankDiff = rank - leftDims.length;
-
-        int[] rightDims = other.shape.dimensions();
-        int[] rightStrides = other.shape.strides();
-        int rightRankDiff = rank - rightDims.length;
+        var left = BroadcastAxes.of(shape, rank);
+        var right = BroadcastAxes.of(other.shape, rank);
 
         double[] result = new double[size];
         int[] coords = new int[rank];
         for (int flat = 0; flat < size; flat++) {
             unravel(flat, resultDims, coords);
-            int leftOffset = broadcastOffset(coords, leftDims, leftStrides, leftRankDiff);
-            int rightOffset = broadcastOffset(coords, rightDims, rightStrides, rightRankDiff);
-            result[flat] = op.applyAsDouble(data[leftOffset], other.data[rightOffset]);
+            result[flat] = op.applyAsDouble(data[left.offset(coords)], other.data[right.offset(coords)]);
         }
         return new NdArrayTensor(resultShape, result);
     }
@@ -203,15 +236,37 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
         }
     }
 
-    private static int broadcastOffset(int[] resultCoords, int[] dims, int[] strides, int rankDiff) {
-        int offset = 0;
-        for (int axis = 0; axis < dims.length; axis++) {
-            // A size-1 axis is broadcast: it always reads index 0 (stride contributes nothing).
-            if (dims[axis] != 1) {
-                offset += resultCoords[axis + rankDiff] * strides[axis];
-            }
+    /**
+     * Maps a coordinate in a broadcast result shape back to the flat offset of one operand, applying
+     * stride-0 semantics to size-1 axes and right-aligning operands of lower rank. A plain class
+     * (not a record) so its internal {@code int[]} fields carry no misleading identity-equality.
+     */
+    private static final class BroadcastAxes {
+
+        private final int[] dims;
+        private final int[] strides;
+        private final int rankDiff;
+
+        private BroadcastAxes(int[] dims, int[] strides, int rankDiff) {
+            this.dims = dims;
+            this.strides = strides;
+            this.rankDiff = rankDiff;
         }
-        return offset;
+
+        static BroadcastAxes of(Shape operand, int resultRank) {
+            int[] dims = operand.dimensions();
+            return new BroadcastAxes(dims, operand.strides(), resultRank - dims.length);
+        }
+
+        int offset(int[] resultCoords) {
+            int offset = 0;
+            for (int axis = 0; axis < dims.length; axis++) {
+                if (dims[axis] != 1) {
+                    offset += resultCoords[axis + rankDiff] * strides[axis];
+                }
+            }
+            return offset;
+        }
     }
 
 }

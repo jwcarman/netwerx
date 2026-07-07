@@ -158,4 +158,47 @@ public interface Tensor<T extends Tensor<T>> {
      */
     T minimum(T other);
 
+    // -------------------------------------------------------------------------
+    // Comparison + select — comparisons produce boolean masks encoded as
+    // {0.0, 1.0}; where() consumes such a mask. All broadcast (see Shape.broadcast).
+    // -------------------------------------------------------------------------
+
+    /**
+     * @param other the tensor to compare, broadcast against this one
+     * @return {@code 1.0} where this element is strictly greater than the other, else {@code 0.0}
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T greater(T other);
+
+    /**
+     * @param other the tensor to compare, broadcast against this one
+     * @return {@code 1.0} where this element is greater than or equal to the other, else {@code 0.0}
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T greaterEqual(T other);
+
+    /**
+     * Exact elementwise equality using numeric {@code ==} (so {@code -0.0} equals {@code 0.0} and
+     * {@code NaN} equals nothing). Callers needing a tolerance compose it explicitly, for example
+     * {@code eps.greaterEqual(a.subtract(b).abs())}.
+     *
+     * @param other the tensor to compare, broadcast against this one
+     * @return {@code 1.0} where the elements are exactly equal, else {@code 0.0}
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T equal(T other);
+
+    /**
+     * Selects elementwise from {@code ifTrue} or {@code ifFalse} using this tensor as a mask: any
+     * nonzero mask element selects {@code ifTrue}, zero selects {@code ifFalse} (a {@code NaN} mask
+     * element is nonzero and selects {@code ifTrue}). The mask, {@code ifTrue}, and
+     * {@code ifFalse} are all broadcast together.
+     *
+     * @param ifTrue  the values chosen where the mask is nonzero
+     * @param ifFalse the values chosen where the mask is zero
+     * @return the selected values, of the broadcast shape
+     * @throws IllegalArgumentException if the three shapes are not broadcast-compatible
+     */
+    T where(T ifTrue, T ifFalse);
+
 }
