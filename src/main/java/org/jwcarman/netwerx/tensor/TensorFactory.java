@@ -44,4 +44,30 @@ public interface TensorFactory<T extends Tensor<T>> {
      */
     T iota(int length);
 
+    /**
+     * Creates a tensor of random values drawn from a distribution, reproducibly seeded. The same
+     * distribution, seed, and shape produce identical data within a given JVM/JDK version (the
+     * normal draw depends on the platform's Gaussian algorithm, which is not pinned across JDK
+     * releases).
+     *
+     * @param distribution the distribution to sample
+     * @param seed         the seed making the draw reproducible
+     * @param shape        the dimensions
+     * @return the random tensor
+     */
+    T random(Distribution distribution, long seed, int... shape);
+
+    /**
+     * Creates a tensor of independent Bernoulli draws, reproducibly seeded: each element is
+     * {@code 1.0} with probability {@code probability} and {@code 0.0} otherwise. The mask source for
+     * dropout.
+     *
+     * @param probability the probability of a {@code 1.0}, in {@code [0, 1]}
+     * @param seed        the seed making the draw reproducible
+     * @param shape       the dimensions
+     * @return the {0.0, 1.0} tensor
+     * @throws IllegalArgumentException if {@code probability} is outside {@code [0, 1]}
+     */
+    T bernoulli(double probability, long seed, int... shape);
+
 }
