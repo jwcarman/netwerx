@@ -110,4 +110,52 @@ public interface Tensor<T extends Tensor<T>> {
      */
     T times(double scalar);
 
+    // -------------------------------------------------------------------------
+    // Elementwise binary ops — the operands are broadcast against each other
+    // using NumPy's rule (see Shape.broadcast) and the result takes the
+    // broadcast shape. Incompatible shapes throw IllegalArgumentException.
+    // -------------------------------------------------------------------------
+
+    /**
+     * @param other the tensor to add, broadcast against this one
+     * @return the elementwise sum
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T add(T other);
+
+    /**
+     * @param other the tensor to subtract, broadcast against this one
+     * @return the elementwise difference ({@code this - other})
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T subtract(T other);
+
+    /**
+     * @param other the tensor to multiply, broadcast against this one
+     * @return the elementwise product
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T multiply(T other);
+
+    /**
+     * @param other the divisor, broadcast against this one
+     * @return the elementwise quotient ({@code this / other})
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T divide(T other);
+
+    /**
+     * @param other the tensor to compare, broadcast against this one
+     * @return the elementwise maximum
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T maximum(T other);
+
+    /**
+     * @param other the tensor to compare, broadcast against this one
+     * @return the elementwise minimum
+     * @throws IllegalArgumentException if the shapes are not broadcast-compatible
+     */
+    T minimum(T other);
+
 }

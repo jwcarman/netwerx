@@ -3,6 +3,7 @@ package org.jwcarman.netwerx.tensor.nd;
 import org.jwcarman.netwerx.tensor.Shape;
 import org.jwcarman.netwerx.tensor.Tensor;
 
+import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleUnaryOperator;
 
 /**
@@ -127,6 +128,38 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
         return map(x -> x * scalar);
     }
 
+// ---------------------- Elementwise binary ops ----------------------
+
+    @Override
+    public NdArrayTensor add(NdArrayTensor other) {
+        return broadcastCombine(other, Double::sum);
+    }
+
+    @Override
+    public NdArrayTensor subtract(NdArrayTensor other) {
+        return broadcastCombine(other, (x, y) -> x - y);
+    }
+
+    @Override
+    public NdArrayTensor multiply(NdArrayTensor other) {
+        return broadcastCombine(other, (x, y) -> x * y);
+    }
+
+    @Override
+    public NdArrayTensor divide(NdArrayTensor other) {
+        return broadcastCombine(other, (x, y) -> x / y);
+    }
+
+    @Override
+    public NdArrayTensor maximum(NdArrayTensor other) {
+        return broadcastCombine(other, Math::max);
+    }
+
+    @Override
+    public NdArrayTensor minimum(NdArrayTensor other) {
+        return broadcastCombine(other, Math::min);
+    }
+
 // ----------------------------- HELPERS ------------------------------
 
     private NdArrayTensor map(DoubleUnaryOperator op) {
@@ -135,6 +168,50 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
             result[i] = op.applyAsDouble(data[i]);
         }
         return new NdArrayTensor(shape, result);
+    }
+
+    private NdArrayTensor broadcastCombine(NdArrayTensor other, DoubleBinaryOperator op) {
+        Shape resultShape = Shape.broadcast(shape, other.shape);
+        int rank = resultShape.rank();
+        int[] resultDims = resultShape.dimensions();
+        int size = Math.toIntExact(resultShape.size());
+
+        int[] leftDims = shape.dimensions();
+        int[] leftStrides = shape.strides();
+        int leftRankDiff = rank - leftDims.length;
+
+        int[] rightDims = other.shape.dimensions();
+        int[] rightStrides = other.shape.strides();
+        int rightRankDiff = rank - rightDims.length;
+
+        double[] result = new double[size];
+        int[] coords = new int[rank];
+        for (int flat = 0; flat < size; flat++) {
+            unravel(flat, resultDims, coords);
+            int leftOffset = broadcastOffset(coords, leftDims, leftStrides, leftRankDiff);
+            int rightOffset = broadcastOffset(coords, rightDims, rightStrides, rightRankDiff);
+            result[flat] = op.applyAsDouble(data[leftOffset], other.data[rightOffset]);
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    private static void unravel(int flat, int[] dims, int[] coords) {
+        int remainder = flat;
+        for (int axis = dims.length - 1; axis >= 0; axis--) {
+            coords[axis] = remainder % dims[axis];
+            remainder /= dims[axis];
+        }
+    }
+
+    private static int broadcastOffset(int[] resultCoords, int[] dims, int[] strides, int rankDiff) {
+        int offset = 0;
+        for (int axis = 0; axis < dims.length; axis++) {
+            // A size-1 axis is broadcast: it always reads index 0 (stride contributes nothing).
+            if (dims[axis] != 1) {
+                offset += resultCoords[axis + rankDiff] * strides[axis];
+            }
+        }
+        return offset;
     }
 
 }
