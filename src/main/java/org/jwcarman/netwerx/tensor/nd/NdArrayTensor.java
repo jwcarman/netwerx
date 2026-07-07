@@ -3,6 +3,8 @@ package org.jwcarman.netwerx.tensor.nd;
 import org.jwcarman.netwerx.tensor.Shape;
 import org.jwcarman.netwerx.tensor.Tensor;
 
+import java.util.function.DoubleUnaryOperator;
+
 /**
  * The dependency-free reference {@link Tensor} backend: a row-major {@code double[]} flat buffer
  * paired with a {@link Shape}. It implements every primitive op with plain, easily-audited Java so
@@ -76,6 +78,63 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
             }
         }
         return true;
+    }
+
+// ----------------------- Elementwise unary ops ----------------------
+
+    @Override
+    public NdArrayTensor negate() {
+        return map(x -> -x);
+    }
+
+    @Override
+    public NdArrayTensor exp() {
+        return map(Math::exp);
+    }
+
+    @Override
+    public NdArrayTensor log() {
+        return map(Math::log);
+    }
+
+    @Override
+    public NdArrayTensor sqrt() {
+        return map(Math::sqrt);
+    }
+
+    @Override
+    public NdArrayTensor abs() {
+        return map(Math::abs);
+    }
+
+    @Override
+    public NdArrayTensor reciprocal() {
+        return map(x -> 1.0 / x);
+    }
+
+    @Override
+    public NdArrayTensor pow(double exponent) {
+        return map(x -> Math.pow(x, exponent));
+    }
+
+    @Override
+    public NdArrayTensor plus(double scalar) {
+        return map(x -> x + scalar);
+    }
+
+    @Override
+    public NdArrayTensor times(double scalar) {
+        return map(x -> x * scalar);
+    }
+
+// ----------------------------- HELPERS ------------------------------
+
+    private NdArrayTensor map(DoubleUnaryOperator op) {
+        double[] result = new double[data.length];
+        for (int i = 0; i < data.length; i++) {
+            result[i] = op.applyAsDouble(data[i]);
+        }
+        return new NdArrayTensor(shape, result);
     }
 
 }

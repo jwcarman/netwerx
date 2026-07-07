@@ -5,9 +5,12 @@ package org.jwcarman.netwerx.tensor;
  * over it. The type parameter is the concrete backend's own type (the curiously recurring template
  * pattern), so operations return the same backend type without casts.
  *
- * <p>This task establishes only the structural core: shape access, reshaping, element reads for
- * tests and debugging, scalar extraction, and approximate comparison. The numerical op-groups
- * (unary, binary, reductions, matmul, movement, indexing) are layered on in later tasks.</p>
+ * <p>The interface covers structural access (shape, reshape, element reads, scalar extraction,
+ * approximate comparison) together with the numerical op-groups. Elementwise numerical ops
+ * propagate IEEE 754 results rather than validating their domain: {@code log(0)} is
+ * {@code -Infinity}, {@code log} and {@code sqrt} of a negative value are {@code NaN}, and
+ * {@code reciprocal(±0.0)} is {@code ±Infinity}. Every backend must match this behavior so the
+ * reference backend can serve as a correctness oracle.</p>
  *
  * @param <T> the concrete tensor type
  */
@@ -54,5 +57,57 @@ public interface Tensor<T extends Tensor<T>> {
      * @return {@code true} if the shapes match and all elements are within tolerance
      */
     boolean isCloseTo(T other, double tolerance);
+
+    // -------------------------------------------------------------------------
+    // Elementwise unary ops — each returns a new tensor of the same shape.
+    // -------------------------------------------------------------------------
+
+    /**
+     * @return the elementwise negation
+     */
+    T negate();
+
+    /**
+     * @return the elementwise natural exponential
+     */
+    T exp();
+
+    /**
+     * @return the elementwise natural logarithm
+     */
+    T log();
+
+    /**
+     * @return the elementwise square root
+     */
+    T sqrt();
+
+    /**
+     * @return the elementwise absolute value
+     */
+    T abs();
+
+    /**
+     * @return the elementwise multiplicative inverse ({@code 1 / x})
+     */
+    T reciprocal();
+
+    /**
+     * @param exponent the power to raise each element to
+     * @return the elementwise power
+     */
+    T pow(double exponent);
+
+    /**
+     * @param scalar the value to add to each element
+     * @return the elementwise sum with a scalar
+     */
+    T plus(double scalar);
+
+    /**
+     * @param scalar the value to multiply each element by
+     * @return the elementwise product with a scalar
+     */
+    T times(double scalar);
 
 }
