@@ -336,4 +336,59 @@ public interface Tensor<T extends Tensor<T>> {
      */
     T matmul(T other);
 
+    // -------------------------------------------------------------------------
+    // Indexing — read/write slices by integer index. The index tensor is 1-D
+    // and its values must be integer-valued (non-integral or non-finite values
+    // are rejected rather than truncated).
+    // -------------------------------------------------------------------------
+
+    /**
+     * Selects slices along one axis by a 1-D integer index tensor (like NumPy take / torch
+     * index_select). The result has this shape with {@code axis} resized to the number of indices.
+     *
+     * @param indices the 1-D integer indices to select
+     * @param axis    the axis to gather along
+     * @return the gathered tensor
+     * @throws IllegalArgumentException if {@code indices} is not 1-D, the axis is out of range, or an
+     *                                  index is out of bounds for the axis
+     */
+    T gather(T indices, int axis);
+
+    /**
+     * One-hot encodes this tensor of class indices, appending a new trailing axis of size
+     * {@code numClasses} that is {@code 1.0} at the class index and {@code 0.0} elsewhere.
+     *
+     * @param numClasses the size of the new trailing axis
+     * @return the one-hot encoded tensor of rank {@code this.rank + 1}
+     * @throws IllegalArgumentException if {@code numClasses} is not positive or a value is not a valid
+     *                                  class index in {@code [0, numClasses)}
+     */
+    T oneHot(int numClasses);
+
+    /**
+     * Writes {@code updates} into a copy of this tensor at slices chosen by a 1-D integer index
+     * tensor along {@code axis} (the inverse of {@link #gather}). {@code updates} must match this
+     * shape except that its {@code axis} extent equals the number of indices. On repeated indices the
+     * last write wins.
+     *
+     * @param indices the 1-D integer target indices along the axis
+     * @param updates the values to write
+     * @param axis    the axis to scatter along
+     * @return a new tensor with the updates applied
+     * @throws IllegalArgumentException if the shapes or an index are invalid
+     */
+    T scatter(T indices, T updates, int axis);
+
+    /**
+     * Like {@link #scatter} but accumulates: repeated indices sum their updates into the base value.
+     * This is the operation embedding/index backward passes rely on.
+     *
+     * @param indices the 1-D integer target indices along the axis
+     * @param updates the values to add
+     * @param axis    the axis to scatter along
+     * @return a new tensor with the updates accumulated
+     * @throws IllegalArgumentException if the shapes or an index are invalid
+     */
+    T scatterAdd(T indices, T updates, int axis);
+
 }

@@ -568,6 +568,116 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
         return true;
     }
 
+// ---------------------------- Indexing ------------------------------
+
+    @Override
+    public NdArrayTensor gather(NdArrayTensor indices, int axis) {
+        int[] dims = shape.dimensions();
+        validateAxis(axis, dims.length);
+        int[] selectors = toIntIndices(indices);
+        int[] resultDims = dims.clone();
+        resultDims[axis] = selectors.length;
+        Shape resultShape = Shape.of(resultDims);
+        double[] result = new double[Math.toIntExact(resultShape.size())];
+        int[] coords = new int[dims.length];
+        for (int flat = 0; flat < result.length; flat++) {
+            unravel(flat, resultDims, coords);
+            coords[axis] = boundsChecked(selectors[coords[axis]], dims[axis], axis, "gather");
+            result[flat] = data[shape.flatIndex(coords)];
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    @Override
+    public NdArrayTensor oneHot(int numClasses) {
+        if (numClasses <= 0) {
+            throw new IllegalArgumentException("numClasses must be positive but was " + numClasses);
+        }
+        int[] resultDims = Arrays.copyOf(shape.dimensions(), shape.rank() + 1);
+        resultDims[shape.rank()] = numClasses;
+        Shape resultShape = Shape.of(resultDims);
+        double[] result = new double[Math.toIntExact(resultShape.size())];
+        for (int flat = 0; flat < data.length; flat++) {
+            int classIndex = intIndex(data[flat], "oneHot");
+            if (classIndex < 0 || classIndex >= numClasses) {
+                throw new IllegalArgumentException(
+                        "oneHot class index " + classIndex + " is out of range for numClasses " + numClasses);
+            }
+            result[flat * numClasses + classIndex] = 1.0;
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    @Override
+    public NdArrayTensor scatter(NdArrayTensor indices, NdArrayTensor updates, int axis) {
+        return scatterInto(indices, updates, axis, false);
+    }
+
+    @Override
+    public NdArrayTensor scatterAdd(NdArrayTensor indices, NdArrayTensor updates, int axis) {
+        return scatterInto(indices, updates, axis, true);
+    }
+
+    private NdArrayTensor scatterInto(NdArrayTensor indices, NdArrayTensor updates, int axis, boolean accumulate) {
+        int[] dims = shape.dimensions();
+        validateAxis(axis, dims.length);
+        int[] selectors = toIntIndices(indices);
+        int[] updateDims = updates.shape.dimensions();
+        if (updateDims.length != dims.length) {
+            throw new IllegalArgumentException(
+                    "scatter updates " + updates.shape + " must have the same rank as base " + shape);
+        }
+        for (int a = 0; a < dims.length; a++) {
+            int expected = a == axis ? selectors.length : dims[a];
+            if (updateDims[a] != expected) {
+                throw new IllegalArgumentException(
+                        "scatter updates shape " + updates.shape + " does not fit base " + shape
+                                + " with " + selectors.length + " indices on axis " + axis);
+            }
+        }
+        double[] result = data.clone();
+        int[] coords = new int[dims.length];
+        for (int flat = 0; flat < updates.data.length; flat++) {
+            unravel(flat, updateDims, coords);
+            coords[axis] = boundsChecked(selectors[coords[axis]], dims[axis], axis, "scatter");
+            int destination = shape.flatIndex(coords);
+            if (accumulate) {
+                result[destination] += updates.data[flat];
+            } else {
+                result[destination] = updates.data[flat];
+            }
+        }
+        return new NdArrayTensor(shape, result);
+    }
+
+    private static int[] toIntIndices(NdArrayTensor indices) {
+        if (indices.shape.rank() != 1) {
+            throw new IllegalArgumentException("indices must be 1-D but was " + indices.shape);
+        }
+        int[] out = new int[indices.data.length];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = intIndex(indices.data[i], "index");
+        }
+        return out;
+    }
+
+    private static int intIndex(double value, String op) {
+        // Reject non-integral / non-finite values rather than silently truncating (e.g. a NaN
+        // leaking from an upstream bug would otherwise be absorbed as index 0).
+        if (!Double.isFinite(value) || value != Math.rint(value)) {
+            throw new IllegalArgumentException(op + " value must be an integer but was " + value);
+        }
+        return (int) value;
+    }
+
+    private static int boundsChecked(int index, int bound, int axis, String op) {
+        if (index < 0 || index >= bound) {
+            throw new IllegalArgumentException(
+                    op + " index " + index + " is out of bounds for axis " + axis + " with bound " + bound);
+        }
+        return index;
+    }
+
 // ----------------------------- HELPERS ------------------------------
 
     private NdArrayTensor reduce(int axis, boolean keepDims, ToDoubleFunction<double[]> reducer) {
