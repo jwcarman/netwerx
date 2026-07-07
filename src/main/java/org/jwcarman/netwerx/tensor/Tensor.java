@@ -1,5 +1,7 @@
 package org.jwcarman.netwerx.tensor;
 
+import java.util.List;
+
 /**
  * An immutable N-dimensional array of {@code double} values and the vocabulary of bulk operations
  * over it. The type parameter is the concrete backend's own type (the curiously recurring template
@@ -20,6 +22,73 @@ public interface Tensor<T extends Tensor<T>> {
      * @return the shape of this tensor
      */
     Shape shape();
+
+    /**
+     * Reorders the axes. {@code order} must be a permutation of {@code 0..rank-1}; result axis
+     * {@code i} takes source axis {@code order[i]}.
+     *
+     * @param order the axis permutation
+     * @return the axis-permuted tensor
+     * @throws IllegalArgumentException if {@code order} is not a permutation of the axes
+     */
+    T permute(int... order);
+
+    /**
+     * Broadcasts this tensor to a larger shape (NumPy rule: each source axis must be 1 or already
+     * match the target). The result materializes the repeated values.
+     *
+     * @param shape the target shape
+     * @return the broadcast tensor
+     * @throws IllegalArgumentException if this shape does not broadcast to the target
+     */
+    T broadcastTo(int... shape);
+
+    /**
+     * Extracts the half-open range {@code [start, end)} along one axis. The range must be non-empty
+     * ({@code start < end}) since a tensor cannot have a zero-size axis.
+     *
+     * @param axis  the axis to slice
+     * @param start the inclusive start index
+     * @param end   the exclusive end index (must be greater than {@code start})
+     * @return the sliced tensor
+     * @throws IllegalArgumentException if the axis is out of range, or the range is empty or out of bounds
+     */
+    T slice(int axis, int start, int end);
+
+    /**
+     * Pads one axis with zeros, {@code before} zeros in front and {@code after} zeros behind the
+     * existing values.
+     *
+     * @param axis   the axis to pad
+     * @param before the number of leading zeros
+     * @param after  the number of trailing zeros
+     * @return the padded tensor
+     * @throws IllegalArgumentException if the axis is out of range or a pad count is negative
+     */
+    T pad(int axis, int before, int after);
+
+    /**
+     * Concatenates this tensor followed by {@code parts} along an existing axis. All tensors must
+     * share every dimension except the concatenation axis.
+     *
+     * @param parts the tensors appended after this one
+     * @param axis  the axis to concatenate along
+     * @return the concatenated tensor
+     * @throws IllegalArgumentException if ranks differ, the axis is out of range, or a non-axis
+     *                                  dimension differs
+     */
+    T concat(List<T> parts, int axis);
+
+    /**
+     * Stacks this tensor and {@code parts} along a new axis inserted at {@code axis}. All tensors
+     * must share the same shape.
+     *
+     * @param parts the tensors stacked after this one
+     * @param axis  the position of the new axis
+     * @return the stacked tensor, of rank {@code this.rank + 1}
+     * @throws IllegalArgumentException if the shapes differ or the axis is out of range
+     */
+    T stack(List<T> parts, int axis);
 
     /**
      * Returns a view of the same elements (row-major order preserved) with a new shape.

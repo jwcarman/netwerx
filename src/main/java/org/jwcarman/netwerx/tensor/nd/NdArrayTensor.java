@@ -3,7 +3,9 @@ package org.jwcarman.netwerx.tensor.nd;
 import org.jwcarman.netwerx.tensor.Shape;
 import org.jwcarman.netwerx.tensor.Tensor;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.ToDoubleFunction;
@@ -274,9 +276,9 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
     @Override
     public NdArrayTensor matmul(NdArrayTensor other) {
         // Assumes both operands are contiguous row-major (the within-matrix addressing below uses
-        // trailing strides (k, 1) / (n, 1) implicitly). Every NdArrayTensor produced so far is
-        // contiguous; when view-producing ops (permute/slice) are added, matmul must either
-        // materialize a contiguous copy first or be extended to honor full strides.
+        // trailing strides (k, 1) / (n, 1) implicitly). This holds because every NdArrayTensor is
+        // contiguous by construction — the movement ops (permute/slice/...) materialize fresh
+        // contiguous buffers rather than returning strided views.
         int[] aDims = shape.dimensions();
         int[] bDims = other.shape.dimensions();
         if (aDims.length < 2 || bDims.length < 2) {
@@ -358,6 +360,212 @@ public final class NdArrayTensor implements Tensor<NdArrayTensor> {
             product *= dim;
         }
         return product;
+    }
+
+// ----------------------- Shape / movement ops -----------------------
+// All movement ops materialize a fresh contiguous row-major buffer (never a strided view), so the
+// contiguity invariant every other op relies on (notably matmul) is preserved.
+
+    @Override
+    public NdArrayTensor permute(int... order) {
+        int rank = shape.rank();
+        validatePermutation(order, rank);
+        int[] srcDims = shape.dimensions();
+        int[] resultDims = new int[rank];
+        for (int i = 0; i < rank; i++) {
+            resultDims[i] = srcDims[order[i]];
+        }
+        Shape resultShape = Shape.of(resultDims);
+        int size = Math.toIntExact(resultShape.size());
+        double[] result = new double[size];
+        int[] resultCoords = new int[rank];
+        int[] srcCoords = new int[rank];
+        for (int flat = 0; flat < size; flat++) {
+            unravel(flat, resultDims, resultCoords);
+            for (int i = 0; i < rank; i++) {
+                srcCoords[order[i]] = resultCoords[i];
+            }
+            result[flat] = data[shape.flatIndex(srcCoords)];
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    @Override
+    public NdArrayTensor broadcastTo(int... targetDims) {
+        Shape target = Shape.of(targetDims);
+        int targetRank = target.rank();
+        int[] srcDims = shape.dimensions();
+        if (srcDims.length > targetRank || !broadcastsTo(srcDims, targetDims)) {
+            throw new IllegalArgumentException("Cannot broadcast " + shape + " to " + target);
+        }
+        var reader = new BroadcastAxes(srcDims, shape.strides(), targetRank - srcDims.length);
+        int size = Math.toIntExact(target.size());
+        double[] result = new double[size];
+        int[] coords = new int[targetRank];
+        for (int flat = 0; flat < size; flat++) {
+            unravel(flat, targetDims, coords);
+            result[flat] = data[reader.offset(coords)];
+        }
+        return new NdArrayTensor(target, result);
+    }
+
+    @Override
+    public NdArrayTensor slice(int axis, int start, int end) {
+        int[] dims = shape.dimensions();
+        validateAxis(axis, dims.length);
+        if (start < 0 || start >= end || end > dims[axis]) {
+            throw new IllegalArgumentException(
+                    "slice range [" + start + ", " + end + ") is out of bounds for axis " + axis
+                            + " of shape " + shape);
+        }
+        int[] resultDims = dims.clone();
+        resultDims[axis] = end - start;
+        Shape resultShape = Shape.of(resultDims);
+        int size = Math.toIntExact(resultShape.size());
+        double[] result = new double[size];
+        int[] coords = new int[dims.length];
+        for (int flat = 0; flat < size; flat++) {
+            unravel(flat, resultDims, coords);
+            coords[axis] += start;
+            result[flat] = data[shape.flatIndex(coords)];
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    @Override
+    public NdArrayTensor pad(int axis, int before, int after) {
+        int[] dims = shape.dimensions();
+        validateAxis(axis, dims.length);
+        if (before < 0 || after < 0) {
+            throw new IllegalArgumentException(
+                    "pad counts must be non-negative: before=" + before + ", after=" + after);
+        }
+        int[] resultDims = dims.clone();
+        resultDims[axis] = dims[axis] + before + after;
+        Shape resultShape = Shape.of(resultDims);
+        double[] result = new double[Math.toIntExact(resultShape.size())];
+        int srcSize = data.length;
+        int[] coords = new int[dims.length];
+        for (int flat = 0; flat < srcSize; flat++) {
+            unravel(flat, dims, coords);
+            coords[axis] += before;
+            result[resultShape.flatIndex(coords)] = data[flat];
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    @Override
+    public NdArrayTensor concat(List<NdArrayTensor> parts, int axis) {
+        List<NdArrayTensor> all = withThis(parts);
+        int[] baseDims = shape.dimensions();
+        validateAxis(axis, baseDims.length);
+        int axisTotal = 0;
+        for (NdArrayTensor part : all) {
+            int[] dims = part.shape.dimensions();
+            if (dims.length != baseDims.length) {
+                throw new IllegalArgumentException("concat rank mismatch: " + shape + " and " + part.shape);
+            }
+            for (int a = 0; a < dims.length; a++) {
+                if (a != axis && dims[a] != baseDims[a]) {
+                    throw new IllegalArgumentException(
+                            "concat dimension mismatch on axis " + a + ": " + shape + " and " + part.shape);
+                }
+            }
+            axisTotal += dims[axis];
+        }
+        int[] resultDims = baseDims.clone();
+        resultDims[axis] = axisTotal;
+        Shape resultShape = Shape.of(resultDims);
+        double[] result = new double[Math.toIntExact(resultShape.size())];
+        int axisOffset = 0;
+        for (NdArrayTensor part : all) {
+            int[] dims = part.shape.dimensions();
+            int[] coords = new int[dims.length];
+            for (int flat = 0; flat < part.data.length; flat++) {
+                unravel(flat, dims, coords);
+                coords[axis] += axisOffset;
+                result[resultShape.flatIndex(coords)] = part.data[flat];
+            }
+            axisOffset += dims[axis];
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    @Override
+    public NdArrayTensor stack(List<NdArrayTensor> parts, int axis) {
+        List<NdArrayTensor> all = withThis(parts);
+        int newRank = shape.rank() + 1;
+        if (axis < 0 || axis >= newRank) {
+            throw new IllegalArgumentException(
+                    "Axis " + axis + " is out of range for stacking to rank " + newRank);
+        }
+        for (NdArrayTensor part : all) {
+            if (!part.shape.equals(shape)) {
+                throw new IllegalArgumentException(
+                        "stack requires identical shapes: " + shape + " and " + part.shape);
+            }
+        }
+        int[] baseDims = shape.dimensions();
+        int[] resultDims = new int[newRank];
+        int di = 0;
+        for (int i = 0; i < newRank; i++) {
+            resultDims[i] = (i == axis) ? all.size() : baseDims[di++];
+        }
+        Shape resultShape = Shape.of(resultDims);
+        double[] result = new double[Math.toIntExact(resultShape.size())];
+        int[] srcCoords = new int[baseDims.length];
+        int[] resultCoords = new int[newRank];
+        for (int idx = 0; idx < all.size(); idx++) {
+            NdArrayTensor part = all.get(idx);
+            for (int flat = 0; flat < part.data.length; flat++) {
+                unravel(flat, baseDims, srcCoords);
+                int si = 0;
+                for (int i = 0; i < newRank; i++) {
+                    resultCoords[i] = (i == axis) ? idx : srcCoords[si++];
+                }
+                result[resultShape.flatIndex(resultCoords)] = part.data[flat];
+            }
+        }
+        return new NdArrayTensor(resultShape, result);
+    }
+
+    private List<NdArrayTensor> withThis(List<NdArrayTensor> parts) {
+        List<NdArrayTensor> all = new ArrayList<>(parts.size() + 1);
+        all.add(this);
+        all.addAll(parts);
+        return all;
+    }
+
+    private static void validateAxis(int axis, int rank) {
+        if (axis < 0 || axis >= rank) {
+            throw new IllegalArgumentException("Axis " + axis + " is out of range for rank " + rank);
+        }
+    }
+
+    private static void validatePermutation(int[] order, int rank) {
+        if (order.length != rank) {
+            throw new IllegalArgumentException(
+                    "permute order " + Arrays.toString(order) + " must have length " + rank);
+        }
+        boolean[] seen = new boolean[rank];
+        for (int axis : order) {
+            if (axis < 0 || axis >= rank || seen[axis]) {
+                throw new IllegalArgumentException(
+                        "permute order " + Arrays.toString(order) + " is not a permutation of 0.." + (rank - 1));
+            }
+            seen[axis] = true;
+        }
+    }
+
+    private static boolean broadcastsTo(int[] srcDims, int[] targetDims) {
+        for (int i = 0; i < srcDims.length; i++) {
+            int src = srcDims[srcDims.length - 1 - i];
+            int target = targetDims[targetDims.length - 1 - i];
+            if (src != target && src != 1) {
+                return false;
+            }
+        }
+        return true;
     }
 
 // ----------------------------- HELPERS ------------------------------
