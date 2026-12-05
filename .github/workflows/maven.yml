@@ -1,11 +1,6 @@
 name: CI with Maven
 
 on:
-  # Keeps the SonarCloud token alive. A token is "never expires, if used", so a project that goes
-  # quiet for a month loses it and every build after that fails on a credential nobody revoked.
-  # Twice a month leaves plenty of margin against that.
-  schedule:
-    - cron: '0 9 1,15 * *'
   push:
     branches: [ "main" ]
   pull_request:
@@ -17,6 +12,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # lets the job request a GitHub OIDC token for secretless SonarQube Cloud analysis
+      id-token: write
     steps:
     - name: Checkout Code
       uses: actions/checkout@v4
@@ -35,7 +34,15 @@ jobs:
         key: sonar-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
         restore-keys: |
           sonar-${{ runner.os }}-
+    # Secretless: GitHub's OIDC token is exchanged for a short-lived token scoped to this project,
+    # so there is no SONAR_TOKEN to expire. Fork and Dependabot PRs get no id-token, so they skip
+    # this step and build without the analysis instead of failing.
+    - name: Authenticate to SonarQube Cloud
+      id: auth
+      if: >-
+        github.actor != 'dependabot[bot]' &&
+        (github.event_name != 'pull_request' ||
+         github.event.pull_request.head.repo.full_name == github.repository)
+      uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
     - name: Build with Maven
-      env:
-        SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       run: mvn -Pci -B verify sonar:sonar
